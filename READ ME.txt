@@ -1,0 +1,19 @@
+JEDI Launcher - Windows desktop game library
+
+1. Right-click the ZIP and choose Extract All.
+2. Open the extracted folder and double-click JEDI Launcher.cmd.
+3. Click Add Game and choose an installed game's EXE or shortcut.
+4. Right-click a game card and choose Choose artwork to add a picture.
+
+Click hearts for Favorites. Search and Recently Played help find games.
+No extra downloads required on Windows 10/11 with Windows PowerShell 5.1.
+
+To put it on your desktop, run Create Desktop Shortcut.cmd.
+Keep the extracted folder in place after making the shortcut.
+
+This package contains only the launcher and its custom icon.
+It does not include games, game artwork, licenses, or saves.
+Adding a game does not install it or convert console games to PC.
+Your library is saved beside the launcher, so use a writable folder.
+
+Updates: click Check for Updates in the sidebar. New versions install after confirmation and preserve your library. Your friends need this 1.1.0 package once to get the update button.

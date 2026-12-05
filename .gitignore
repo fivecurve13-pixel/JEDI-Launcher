@@ -1,0 +1,7 @@
+library.json
+preferences.json
+*.tmp
+artwork/
+update-backups/
+dist/
+preview.png
