@@ -59,6 +59,65 @@ function Choose-Art($g){
  $d=New-Object Microsoft.Win32.OpenFileDialog;$d.Title='Choose game artwork';$d.Filter='Pictures|*.png;*.jpg;*.jpeg;*.bmp'
  if($d.ShowDialog($window)){$folder=Join-Path $root 'artwork';[IO.Directory]::CreateDirectory($folder) | Out-Null;$dest=Join-Path $folder (([Guid]::NewGuid().ToString())+[IO.Path]::GetExtension($d.FileName));Copy-Item -LiteralPath $d.FileName -Destination $dest;$g.artwork=$dest;Save-Library;Render-Library}
 }
+function Find-GameArtwork([string]$launchPath) {
+ $target=$launchPath
+ if([IO.Path]::GetExtension($target) -eq '.lnk'){
+  try{$shell=New-Object -ComObject WScript.Shell;$shortcut=$shell.CreateShortcut($target);if($shortcut.TargetPath -and (Test-Path -LiteralPath $shortcut.TargetPath)){$target=$shortcut.TargetPath}}catch{}
+ }
+ $directory=Split-Path $target
+ $directories=New-Object 'Collections.Generic.List[string]'
+ for($depth=0;$depth -lt 5 -and $directory;$depth++){
+  if($directory -eq [IO.Path]::GetPathRoot($directory)){break}
+  $directories.Add($directory)
+  if((Split-Path $directory -Leaf) -notmatch '^(bin|binaries|win32|win64|x64|x86|release|debug|build|port|work|runtime|baseline|optimized|tools)$'){break}
+  $directory=Split-Path $directory
+ }
+ $candidates=New-Object 'Collections.Generic.List[string]'
+ foreach($dir in $directories){
+  foreach($sub in '','game/disc/PS3_GAME','PS3_GAME','assets','images','artwork','media'){
+   $location=if($sub){Join-Path $dir $sub}else{$dir}
+   foreach($name in 'cover','boxart','poster','header','banner','PIC1','background','folder','ICON0','icon'){
+    foreach($ext in '.png','.jpg','.jpeg','.bmp'){$candidate=Join-Path $location ($name+$ext);if(Test-Path -LiteralPath $candidate -PathType Leaf){$candidates.Add($candidate)}}
+   }
+  }
+ }
+ # Only inspect loose images at the executable location and inferred game root.
+ foreach($dir in @($directories | Select-Object -Unique)){
+  foreach($imageFile in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object {$_.Extension -in '.png','.jpg','.jpeg','.bmp'} | Sort-Object Length -Descending | Select-Object -First 30)){$candidates.Add($imageFile.FullName)}
+ }
+ $artDir=Join-Path $root 'artwork'
+ foreach($candidate in $candidates){
+  try{
+   if((Get-Item -LiteralPath $candidate).Length -gt 25MB){continue}
+   $bitmap=New-Object Windows.Media.Imaging.BitmapImage;$bitmap.BeginInit();$bitmap.CacheOption='OnLoad';$bitmap.DecodePixelWidth=960;$bitmap.UriSource=New-Object Uri($candidate);$bitmap.EndInit()
+   if($bitmap.PixelWidth -lt 64 -or $bitmap.PixelHeight -lt 32){continue}
+   [IO.Directory]::CreateDirectory($artDir) | Out-Null
+   $dest=Join-Path $artDir ([Guid]::NewGuid().ToString('N')+'.png')
+   $encoder=New-Object Windows.Media.Imaging.PngBitmapEncoder;$encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+   $stream=[IO.File]::Create($dest);try{$encoder.Save($stream)}finally{$stream.Dispose()}
+   return $dest
+  }catch{continue}
+ }
+ if([IO.Path]::GetExtension($target) -eq '.exe'){
+  try{
+   Add-Type -AssemblyName System.Drawing
+   $icon=[Drawing.Icon]::ExtractAssociatedIcon($target)
+   if($icon){
+    [IO.Directory]::CreateDirectory($artDir) | Out-Null
+    $dest=Join-Path $artDir ([Guid]::NewGuid().ToString('N')+'.png')
+    $image=$icon.ToBitmap();try{$image.Save($dest,[Drawing.Imaging.ImageFormat]::Png)}finally{$image.Dispose();$icon.Dispose()}
+    return $dest
+   }
+  }catch{}
+ }
+ return ''
+}
+function Auto-GameArtwork($game){
+ $picture=Find-GameArtwork $game.path
+ if($picture){$game.artwork=$picture;Save-Library;Render-Library;$Status.Text='Game artwork added automatically.'}
+ else{$Status.Text='No game picture found. Right-click the card and choose artwork.'}
+}
+
 function Add-Game {
  $d=New-Object Microsoft.Win32.OpenFileDialog;$d.Title='Add an installed game or shortcut';$d.Filter='Games and shortcuts|*.exe;*.lnk;*.url;*.cmd;*.bat'
  if(-not $d.ShowDialog($window)){return}
@@ -67,7 +126,7 @@ function Add-Game {
  $p=New-Object Windows.Controls.StackPanel;$p.Margin='20';$dialog.Content=$p;$p.Children.Add((Text 'Game name')) | Out-Null
  $box=New-Object Windows.Controls.TextBox;$box.Text=[IO.Path]::GetFileNameWithoutExtension($d.FileName);$box.FontSize=16;$box.Margin='0,10,0,16';$box.Padding='5';$p.Children.Add($box) | Out-Null
  $ok=New-Object Windows.Controls.Button;$ok.Content='Add to library';$ok.IsDefault=$true;$ok.Padding='8';$ok.Add_Click({if($box.Text.Trim()){$dialog.DialogResult=$true}});$p.Children.Add($ok) | Out-Null
- if($dialog.ShowDialog()){$script:games+=[pscustomobject]@{name=$box.Text.Trim();path=$d.FileName;builtin=$false;favorite=$false;lastPlayed='';artwork=''};Save-Library;Render-Library;$Status.Text='Game added. Right-click its card to choose artwork.'}
+ if($dialog.ShowDialog()){$script:games+=[pscustomobject]@{name=$box.Text.Trim();path=$d.FileName;builtin=$false;favorite=$false;lastPlayed='';artwork=(Find-GameArtwork $d.FileName)};Save-Library;Render-Library;$Status.Text='Game added. Artwork was selected automatically when available.'}
 }
 function Remove-Game($game,[switch]$Confirmed) {
  if(-not $Confirmed -and [Windows.MessageBox]::Show($window,"Remove $($game.name) from your library?`n`nIts game files and saves will stay on your PC.",'Remove Game','YesNo','Question') -ne 'Yes'){return}
@@ -102,9 +161,9 @@ function Render-Library {
  $play=New-Object Windows.Controls.Button;$play.Content='▶';$play.Width=36;$play.Height=36;$play.Padding='0';$play.Background='#7542D8';$play.HorizontalAlignment='Right';$play.VerticalAlignment='Center';$play.ToolTip="Play $($g.name)";$play.Tag=$g;$play.Add_Click({Start-Game $this.Tag});$info.Children.Add($play) | Out-Null
   $removeButton=New-Object Windows.Controls.Button;$removeButton.Content='Remove Game';$removeButton.FontSize=11;$removeButton.Foreground='#C7A6BB';$removeButton.Padding='10,4';$removeButton.Margin='8,0,8,7';$removeButton.HorizontalAlignment='Left';$removeButton.VerticalAlignment='Bottom';$removeButton.Tag=$g;$removeButton.ToolTip='Remove from library; keep game files';[Windows.Controls.Grid]::SetRow($removeButton,1);$removeButton.Add_Click({Remove-Game $this.Tag});$grid.Children.Add($removeButton) | Out-Null
  $menu=New-Object Windows.Controls.ContextMenu
- foreach($action in 'Choose artwork','Open game folder','Remove from library'){
+ foreach($action in 'Choose artwork','Find artwork automatically','Open game folder','Remove from library'){
  $item=New-Object Windows.Controls.MenuItem;$item.Header=$action;$item.Tag=$g
- $item.Add_Click({$game=$this.Tag;switch($this.Header){'Choose artwork'{Choose-Art $game}'Open game folder'{Start-Process explorer.exe -ArgumentList ('"'+(Split-Path $game.path)+'"')}'Remove from library'{Remove-Game $game}}});$menu.Items.Add($item) | Out-Null
+ $item.Add_Click({$game=$this.Tag;switch($this.Header){'Choose artwork'{Choose-Art $game}'Find artwork automatically'{Auto-GameArtwork $game}'Open game folder'{Start-Process explorer.exe -ArgumentList ('"'+(Split-Path $game.path)+'"')}'Remove from library'{Remove-Game $game}}});$menu.Items.Add($item) | Out-Null
  };$card.ContextMenu=$menu;$Cards.Children.Add($card) | Out-Null
  }
  $addCard=New-Object Windows.Controls.Button;$addCard.Width=300;$addCard.Height=298;$addCard.Margin='0,8,16,10';$addCard.Background='#171923';$addCard.ToolTip='Add another installed game'
