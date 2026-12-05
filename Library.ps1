@@ -2,14 +2,18 @@
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName PresentationFramework,PresentationCore,WindowsBase
 $root=$PSScriptRoot;$file=Join-Path $root 'library.json';$prefs=Join-Path $root 'preferences.json'
+$hiddenFile=Join-Path $root 'hidden-games.json'
+$script:hiddenGames=@()
+if(Test-Path $hiddenFile){$loadedHidden=Get-Content $hiddenFile -Raw | ConvertFrom-Json;$script:hiddenGames=@($loadedHidden | Where-Object {$_})}
 $script:games=@(
  [pscustomobject]@{name='inFAMOUS 2';path=(Join-Path (Split-Path $root) 'inFAMOUS2-PC/tools/play.ps1');builtin=$true;artwork=(Join-Path (Split-Path $root) 'inFAMOUS2-PC/game/disc/PS3_GAME/PIC1.PNG');favorite=$false;lastPlayed=''},
  [pscustomobject]@{name='Festival of Blood';path=(Join-Path (Split-Path $root) 'Festival-of-Blood-PC/tools/play_festival.ps1');builtin=$true;artwork=(Join-Path (Split-Path $root) 'Festival-of-Blood-PC/game/disc/PS3_GAME/PIC1.PNG');favorite=$false;lastPlayed=''}
 )
+$script:games=@($script:games | Where-Object {$_.path -notin $script:hiddenGames})
 $script:games=@($script:games | Where-Object {Test-Path -LiteralPath $_.path})
-if(Test-Path $file){foreach($g in @(Get-Content $file -Raw | ConvertFrom-Json)){if($g.path -and $g.name -and -not $g.builtin){$script:games+=$g}}}
+if(Test-Path $file){$loadedLibrary=Get-Content $file -Raw | ConvertFrom-Json;foreach($g in @($loadedLibrary)){if($g.path -and $g.name -and -not $g.builtin){$script:games+=$g}}}
 foreach($g in $script:games){foreach($key in 'favorite','lastPlayed','artwork'){if(-not $g.PSObject.Properties[$key]){$g | Add-Member $key $(if($key -eq 'favorite'){$false}else{''})}}}
-if(Test-Path $prefs){foreach($s in @(Get-Content $prefs -Raw | ConvertFrom-Json)){foreach($g in $script:games){if($g.path -eq $s.path){$g.favorite=$s.favorite;$g.lastPlayed=$s.lastPlayed;if($s.artwork){$g.artwork=$s.artwork}}}}}
+if(Test-Path $prefs){$loadedPreferences=Get-Content $prefs -Raw | ConvertFrom-Json;foreach($s in @($loadedPreferences)){foreach($g in $script:games){if($g.path -eq $s.path){$g.favorite=$s.favorite;$g.lastPlayed=$s.lastPlayed;if($s.artwork){$g.artwork=$s.artwork}}}}}
 function Save-Library {
  $custom=@($script:games | Where-Object {-not $_.builtin});[IO.File]::WriteAllText("$file.tmp",(ConvertTo-Json -InputObject $custom -Depth 5));Move-Item "$file.tmp" $file -Force
  $data=@($script:games | Select-Object path,favorite,lastPlayed,artwork);[IO.File]::WriteAllText("$prefs.tmp",(ConvertTo-Json -InputObject $data -Depth 5));Move-Item "$prefs.tmp" $prefs -Force
@@ -65,6 +69,17 @@ function Add-Game {
  $ok=New-Object Windows.Controls.Button;$ok.Content='Add to library';$ok.IsDefault=$true;$ok.Padding='8';$ok.Add_Click({if($box.Text.Trim()){$dialog.DialogResult=$true}});$p.Children.Add($ok) | Out-Null
  if($dialog.ShowDialog()){$script:games+=[pscustomobject]@{name=$box.Text.Trim();path=$d.FileName;builtin=$false;favorite=$false;lastPlayed='';artwork=''};Save-Library;Render-Library;$Status.Text='Game added. Right-click its card to choose artwork.'}
 }
+function Remove-Game($game,[switch]$Confirmed) {
+ if(-not $Confirmed -and [Windows.MessageBox]::Show($window,"Remove $($game.name) from your library?`n`nIts game files and saves will stay on your PC.",'Remove Game','YesNo','Question') -ne 'Yes'){return}
+ if($game.builtin){
+  $script:hiddenGames=@($script:hiddenGames + $game.path | Select-Object -Unique)
+  [IO.File]::WriteAllText("$hiddenFile.tmp",(ConvertTo-Json -InputObject $script:hiddenGames))
+  Move-Item -LiteralPath "$hiddenFile.tmp" -Destination $hiddenFile -Force
+ }
+ $script:games=@($script:games | Where-Object {$_.path -ne $game.path})
+ Save-Library;Render-Library
+ $Status.Text="$($game.name) removed from library. Game files were kept."
+}
 function Render-Library {
  $Cards.Children.Clear();$Heading.Text=if($script:section -eq 'Favorites'){'Favorites'}else{'My Library'}
  $LibraryNav.Background=if($script:section -eq 'Library'){'#39275E'}else{'Transparent'};$FavoritesNav.Background=if($script:section -eq 'Favorites'){'#39275E'}else{'Transparent'}
@@ -72,7 +87,7 @@ function Render-Library {
  $visible=@($script:games | Where-Object {($_.name.IndexOf($Search.Text,[StringComparison]::OrdinalIgnoreCase) -ge 0) -and ($script:section -ne 'Favorites' -or $_.favorite) -and ($script:filter -ne 'Installed' -or (Test-Path -LiteralPath $_.path)) -and ($script:filter -ne 'Recent' -or $_.lastPlayed)})
  if($script:filter -eq 'Recent'){$visible=@($visible | Sort-Object lastPlayed -Descending)}
  foreach($g in $visible){
- $card=New-Object Windows.Controls.Border;$card.Width=300;$card.Height=264;$card.Margin='0,8,16,10';$card.Background='#1D1F2B';$card.BorderBrush='#3A3C4D';$card.BorderThickness='1';$card.CornerRadius='12'
+ $card=New-Object Windows.Controls.Border;$card.Width=300;$card.Height=298;$card.Margin='0,8,16,10';$card.Background='#1D1F2B';$card.BorderBrush='#3A3C4D';$card.BorderThickness='1';$card.CornerRadius='12'
  $grid=New-Object Windows.Controls.Grid;$card.Child=$grid;$r=New-Object Windows.Controls.RowDefinition;$r.Height='190';$grid.RowDefinitions.Add($r);$grid.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition))
  $art=New-Object Windows.Controls.Grid;$art.Clip=New-Object Windows.Media.RectangleGeometry((New-Object Windows.Rect(0,0,298,190)),11,11)
  $image=New-Object Windows.Controls.Image;$image.Stretch='UniformToFill'
@@ -80,18 +95,19 @@ function Render-Library {
  if($image.Source){$art.Children.Add($image) | Out-Null}else{$art.Background='#302349';$symbol=Text '◆' 64 '#A787EF';$symbol.HorizontalAlignment='Center';$symbol.VerticalAlignment='Center';$art.Children.Add($symbol) | Out-Null}
  $grid.Children.Add($art) | Out-Null
  $fav=New-Object Windows.Controls.Button;$fav.Content=if($g.favorite){'♥'}else{'♡'};$fav.FontSize=20;$fav.Padding='8,0';$fav.Width=36;$fav.Height=34;$fav.HorizontalAlignment='Right';$fav.VerticalAlignment='Top';$fav.Margin='0,9,9,0';$fav.Background='#C0181824';$fav.Tag=$g;$fav.ToolTip='Toggle favorite';$fav.Add_Click({$this.Tag.favorite=-not $this.Tag.favorite;Save-Library;Render-Library});$art.Children.Add($fav) | Out-Null
- $info=New-Object Windows.Controls.Grid;$info.Margin='15,10,13,10';[Windows.Controls.Grid]::SetRow($info,1);$grid.Children.Add($info) | Out-Null
+ $info=New-Object Windows.Controls.Grid;$info.Margin='15,10,13,44';[Windows.Controls.Grid]::SetRow($info,1);$grid.Children.Add($info) | Out-Null
  $stack=New-Object Windows.Controls.StackPanel;$stack.Margin='0,0,44,0';$info.Children.Add($stack) | Out-Null
  $title=Text $g.name 15;$title.FontWeight='SemiBold';$title.TextTrimming='CharacterEllipsis';$title.ToolTip=$g.name;$stack.Children.Add($title) | Out-Null
  $ready=Test-Path -LiteralPath $g.path;$detail=Text $(if($ready){'●  Ready to play'}else{'●  File not found'}) 12 $(if($ready){'#76DF9B'}else{'#F3AD78'});$detail.Margin='0,5,0,0';$stack.Children.Add($detail) | Out-Null
  $play=New-Object Windows.Controls.Button;$play.Content='▶';$play.Width=36;$play.Height=36;$play.Padding='0';$play.Background='#7542D8';$play.HorizontalAlignment='Right';$play.VerticalAlignment='Center';$play.ToolTip="Play $($g.name)";$play.Tag=$g;$play.Add_Click({Start-Game $this.Tag});$info.Children.Add($play) | Out-Null
+  $removeButton=New-Object Windows.Controls.Button;$removeButton.Content='Remove Game';$removeButton.FontSize=11;$removeButton.Foreground='#C7A6BB';$removeButton.Padding='10,4';$removeButton.Margin='8,0,8,7';$removeButton.HorizontalAlignment='Left';$removeButton.VerticalAlignment='Bottom';$removeButton.Tag=$g;$removeButton.ToolTip='Remove from library; keep game files';[Windows.Controls.Grid]::SetRow($removeButton,1);$removeButton.Add_Click({Remove-Game $this.Tag});$grid.Children.Add($removeButton) | Out-Null
  $menu=New-Object Windows.Controls.ContextMenu
  foreach($action in 'Choose artwork','Open game folder','Remove from library'){
- if($action -eq 'Remove from library' -and $g.builtin){continue};$item=New-Object Windows.Controls.MenuItem;$item.Header=$action;$item.Tag=$g
- $item.Add_Click({$game=$this.Tag;switch($this.Header){'Choose artwork'{Choose-Art $game}'Open game folder'{Start-Process explorer.exe -ArgumentList ('"'+(Split-Path $game.path)+'"')}'Remove from library'{if([Windows.MessageBox]::Show($window,'Remove this entry? Game files will stay on your PC.','Remove game','YesNo') -eq 'Yes'){$script:games=@($script:games | Where-Object {$_.path -ne $game.path});Save-Library;Render-Library}}}});$menu.Items.Add($item) | Out-Null
+ $item=New-Object Windows.Controls.MenuItem;$item.Header=$action;$item.Tag=$g
+ $item.Add_Click({$game=$this.Tag;switch($this.Header){'Choose artwork'{Choose-Art $game}'Open game folder'{Start-Process explorer.exe -ArgumentList ('"'+(Split-Path $game.path)+'"')}'Remove from library'{Remove-Game $game}}});$menu.Items.Add($item) | Out-Null
  };$card.ContextMenu=$menu;$Cards.Children.Add($card) | Out-Null
  }
- $addCard=New-Object Windows.Controls.Button;$addCard.Width=300;$addCard.Height=264;$addCard.Margin='0,8,16,10';$addCard.Background='#171923';$addCard.ToolTip='Add another installed game'
+ $addCard=New-Object Windows.Controls.Button;$addCard.Width=300;$addCard.Height=298;$addCard.Margin='0,8,16,10';$addCard.Background='#171923';$addCard.ToolTip='Add another installed game'
  $ap=New-Object Windows.Controls.StackPanel;$plus=Text '+' 60 '#A674FF';$plus.HorizontalAlignment='Center';$ap.Children.Add($plus) | Out-Null;$at=Text 'Add a game' 18;$at.HorizontalAlignment='Center';$ap.Children.Add($at) | Out-Null;$addCard.Content=$ap;$addCard.Add_Click({Add-Game});$Cards.Children.Add($addCard) | Out-Null
  $Status.Text="$($visible.Count) games shown  ·  Right-click a card for artwork and options."
 }
